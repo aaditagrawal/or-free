@@ -5,7 +5,7 @@ import type {
   OpenRouterModelsResponse,
 } from "../types/openrouter";
 import { fetchOrcaModels } from "./orca";
-import { assessPricing } from "./pricing";
+import { conflictsWithZeroPricing } from "./pricing";
 
 // OpenRouter supports CORS, so we can hit it directly from the browser —
 // no proxy needed. This is the fast primary source.
@@ -107,8 +107,14 @@ function enrichModelWithModelsDev(
   const inputModalities = Array.isArray(modelsDevModel.modalities?.input)
     ? modelsDevModel.modalities.input
     : model.architecture.input_modalities;
+  // Enrichment must not remove an output that needs its own zero rate.
   const outputModalities = Array.isArray(modelsDevModel.modalities?.output)
-    ? modelsDevModel.modalities.output
+    ? [
+        ...new Set([
+          ...(model.architecture.output_modalities ?? []),
+          ...modelsDevModel.modalities.output,
+        ]),
+      ]
     : model.architecture.output_modalities;
   const contextLength = modelsDevModel.limit?.context ?? model.context_length;
   const maxCompletionTokens =
@@ -165,7 +171,8 @@ export function mergeModelSources(
     seen.add(model.id);
     const enriched = enrichModelWithModelsDev(model, modelsDevModels?.[model.id]);
     const alternate = orcaById.get(model.id);
-    const conflictingRate = alternate && assessPricing(alternate).status === "paid";
+    const conflictingRate =
+      alternate && (alternate.orcaReportsCharge || conflictsWithZeroPricing(alternate.pricing));
     merged.push(conflictingRate ? { ...enriched, orcaReportsCharge: true } : enriched);
   }
 

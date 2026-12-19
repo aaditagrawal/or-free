@@ -15,7 +15,8 @@ type Source = "or" | "orca" | "models-dev";
 type Cached<TPayload> = { payload: TPayload; savedAt: number };
 
 function cacheKey(source: Source) {
-  return `or-free:models-cache:${source}:v1`;
+  // ORCA v1 stored only the representative provider's rates.
+  return `or-free:models-cache:${source}:${source === "orca" ? "v2" : "v1"}`;
 }
 
 // The cached JSON is only as trustworthy as whatever last wrote it, so each
