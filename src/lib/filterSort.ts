@@ -56,6 +56,12 @@ function applySort(models: DerivedModel[], sortKey: SortKey, sortDirection: Sort
   const comparator = sortComparator(sortKey);
 
   return [...models].sort((a, b) => {
+    if (sortKey === "prompt_price") {
+      // Missing (NaN) and variable (negative) rates go last in either direction.
+      const aKnown = a.promptPrice >= 0;
+      const bKnown = b.promptPrice >= 0;
+      if (!aKnown || !bKnown) return Number(bKnown) - Number(aKnown);
+    }
     const result = comparator(a, b);
     return sortDirection === "asc" ? result : -result;
   });

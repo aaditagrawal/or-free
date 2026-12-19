@@ -49,7 +49,11 @@ export function createDefaultExplorerState(
   };
 }
 
-function parseList(value: string | null): string[] {
+function parseList(params: URLSearchParams, key: string): string[] {
+  const exact = params.getAll(`${key}[]`);
+  if (exact.length > 0) return exact;
+
+  const value = params.get(key);
   if (!value) {
     return [];
   }
@@ -101,11 +105,11 @@ export function parseExplorerStateFromSearch(
   return {
     ...defaults,
     q: params.get("q") ?? "",
-    providers: parseList(params.get("provider")),
-    inputModalities: parseList(params.get("input")),
-    outputModalities: parseList(params.get("output")),
-    instructTypes: parseList(params.get("instruct")),
-    supportedParameters: parseList(params.get("params")),
+    providers: parseList(params, "provider"),
+    inputModalities: parseList(params, "input"),
+    outputModalities: parseList(params, "output"),
+    instructTypes: parseList(params, "instruct"),
+    supportedParameters: parseList(params, "params"),
     moderated: parseEnum(params.get("moderated"), VALID_MODERATED, defaults.moderated),
     minContextLength: parseNullableNumber(params.get("minCtx")),
     minMaxCompletionTokens: parseNullableNumber(params.get("minMaxOut")),
@@ -124,7 +128,10 @@ export function parseExplorerStateFromSearch(
 }
 
 function setListParam(params: URLSearchParams, key: string, values: string[]) {
-  if (values.length > 0) {
+  // Keep compact links unless splitting and trimming would change a literal facet.
+  if (values.some((value) => !value || value.includes(",") || value.trim() !== value)) {
+    for (const value of values) params.append(`${key}[]`, value);
+  } else if (values.length > 0) {
     params.set(key, values.join(","));
   }
 }

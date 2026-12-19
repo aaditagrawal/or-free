@@ -7,6 +7,27 @@ import {
 } from "./urlState";
 
 describe("url state serialization", () => {
+  it("preserves exact facet values even when they contain commas or edge spaces", () => {
+    const state = {
+      ...createDefaultExplorerState(),
+      providers: ["A, B"],
+      inputModalities: ["a+b", " b "],
+      outputModalities: ["photo,video", "a&b"],
+      instructTypes: [" chat"],
+      supportedParameters: ["a,b", "tools"],
+    };
+    expect(parseExplorerStateFromSearch(serializeExplorerState(state), "strict")).toEqual(state);
+  });
+
+  it("still reads comma-separated filters in existing links", () => {
+    const parsed = parseExplorerStateFromSearch(
+      "?provider=A%2C+B&params=tools,reasoning",
+      "strict",
+    );
+    expect(parsed.providers).toEqual(["A", "B"]);
+    expect(parsed.supportedParameters).toEqual(["tools", "reasoning"]);
+  });
+
   it("preserves providerMode on round-trip", () => {
     const state = {
       ...createDefaultExplorerState("include_incomplete"),

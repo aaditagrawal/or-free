@@ -19,8 +19,12 @@ bun install
 bun run dev
 bun run lint
 bun run test:run
+bun run verify
 bun run build
 ```
+
+`bun run verify` checks bounded explorer invariants with TLA-ts. See the
+[counterexamples, replay commands and limits](verification/README.md).
 
 ## Tech
 

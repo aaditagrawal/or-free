@@ -42,6 +42,7 @@ const SORT_KEY_OPTIONS: Array<{ label: string; value: SortKey }> = [
   { label: "Context length", value: "context" },
   { label: "Max completion tokens", value: "max_completion" },
   { label: "Expiration", value: "expiration" },
+  { label: "Prompt price", value: "prompt_price" },
 ];
 
 const SORT_DIRECTION_OPTIONS: Array<{ label: string; value: SortDirection }> = [

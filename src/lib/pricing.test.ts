@@ -46,6 +46,12 @@ describe("assessPricing", () => {
     ).toBe("free");
   });
 
+  it("recognizes fractional dollar charges without a leading zero", () => {
+    const model = buildModel({ description: "$.08 per song; $.00 for previews." });
+    expect(findDescribedCharges(model.description)).toEqual(["$.08"]);
+    expect(assessPricing(model).status).toBe("unverified");
+  });
+
   it("requires evidence for audio generation even without a dollar amount in the description", () => {
     const model = buildModel({ architecture: { output_modalities: ["audio"] } });
     expect(assessPricing(model).status).toBe("unverified");
@@ -94,6 +100,11 @@ describe("assessPricing", () => {
     expect(result.status).toBe("unverified");
   });
 
+  it("does not count a variable models.dev rate as zero", () => {
+    const model = buildModel({ models_dev: { id: "provider/model", cost: { output: -1 } } });
+    expect(assessPricing(model).status).toBe("unverified");
+  });
+
   it("applies the models.dev cost check after merging sources", () => {
     const merged = mergeModelSources({ data: [buildModel({})] }, undefined, {
       openrouter: {
@@ -120,12 +131,53 @@ describe("findDescribedCharges", () => {
 });
 
 describe("free selection across sources", () => {
-  it("keeps a conflicting ORCA fee when the same ID is in both catalogs", () => {
+  it("keeps a paid tier even after an unreadable or variable rate", () => {
     const canonical = buildModel({});
-    const alternate = buildModel({ pricing: { ...canonical.pricing, request: "0.01" } });
-    const merged = mergeModelSources({ data: [canonical] }, { data: [alternate] });
-    expect(merged?.data).toHaveLength(1);
-    expect(toDerivedModel(merged!.data[0]).pricingStatus).toBe("unverified");
+    for (const tier of [{ prompt: "-1" }, { prompt: "unknown" }, null]) {
+      const alternate = buildModel({
+        pricing: { ...canonical.pricing, overrides: [tier, { prompt: "1" }] },
+      });
+      expect(assessPricing(alternate).status).toBe("paid");
+      const merged = mergeModelSources({ data: [canonical] }, { data: [alternate] });
+      expect(merged?.data.map((model) => assessPricing(model).status)).toEqual(["unverified"]);
+    }
+  });
+
+  it("does not erase unpriced media output when models.dev only lists text", () => {
+    const audio = buildModel({ architecture: { output_modalities: ["audio"] } });
+    const merged = mergeModelSources({ data: [audio] }, undefined, {
+      openrouter: {
+        id: "openrouter",
+        models: {
+          [audio.id]: { id: audio.id, modalities: { output: ["text"] } },
+        },
+      },
+    });
+    expect(merged?.data.map((model) => assessPricing(model).status)).toEqual(["unverified"]);
+  });
+
+  it.each(["0.01", "-1"])(
+    "keeps a conflicting ORCA fee of %s when the same ID is in both catalogs",
+    (request) => {
+      const canonical = buildModel({});
+      const alternate = buildModel({ pricing: { ...canonical.pricing, request } });
+      const merged = mergeModelSources({ data: [canonical] }, { data: [alternate] });
+      expect(merged?.data.map((model) => toDerivedModel(model).pricingStatus)).toEqual([
+        "unverified",
+      ]);
+    },
+  );
+
+  it("does not mistake absent ORCA rates or zero tiers for conflicts", () => {
+    const alternate = buildModel({
+      pricing: {
+        prompt: null,
+        completion: null,
+        overrides: [{ min_prompt_tokens: 100, prompt: "0" }],
+      },
+    });
+    const merged = mergeModelSources({ data: [buildModel({})] }, { data: [alternate] });
+    expect(merged?.data.map((model) => assessPricing(model).status)).toEqual(["free"]);
   });
 
   it("excludes unverified and non-token-charged models from the free filter", () => {
@@ -144,7 +196,7 @@ describe("free selection across sources", () => {
     expect(selectActiveModels(models, "include_incomplete", "all", "2026-02-09")).toHaveLength(3);
   });
 
-  it("does not treat ORCA models with null pricing as free unless the id says :free", () => {
+  describe("ORCA providers", () => {
     const nullPricing = {
       audio_cache_write: null,
       audio_input: null,
@@ -183,41 +235,68 @@ describe("free selection across sources", () => {
       output_modalities: ["audio"],
     };
 
-    const adapted = adaptOrcaResponse({
-      models: [
-        {
-          ...base,
-          id: "google/lyria-like",
-          name: "Null priced",
-          providers: [{ ...provider, pricing: nullPricing }],
-        },
-        {
-          ...base,
-          id: "vendor/model:free",
-          name: "Free variant",
-          providers: [{ ...provider, pricing: nullPricing }],
-        },
-        {
-          ...base,
-          id: "vendor/per-request",
-          name: "Per request",
-          providers: [
+    it.each(["1", "-1"])(
+      "keeps another provider's request rate of %s before and after merging",
+      (fee) => {
+        const pricing = { ...nullPricing, text_input: "0", text_output: "0" };
+        const canonical = buildModel({});
+        const alternate = adaptOrcaResponse({
+          models: [
             {
-              ...provider,
-              pricing: { ...nullPricing, text_input: "0", text_output: "0", per_request: "0.01" },
+              ...base,
+              id: canonical.id,
+              name: canonical.name,
+              output_modalities: ["text"],
+              providers: [
+                { ...provider, pricing: { ...pricing, per_request: fee } },
+                { ...provider, provider_id: "other", pricing },
+              ],
             },
           ],
-        },
-      ],
-    });
-
-    const statuses = Object.fromEntries(
-      adapted.data.map((model) => [model.id, toDerivedModel(model).pricingStatus]),
+        });
+        const merged = mergeModelSources({ data: [canonical] }, alternate);
+        expect(alternate.data.map((m) => assessPricing(m).status)).toEqual(["unverified"]);
+        expect(merged?.data.map((m) => assessPricing(m).status)).toEqual(["unverified"]);
+      },
     );
-    expect(statuses).toEqual({
-      "google/lyria-like": "unverified",
-      "vendor/model:free": "free",
-      "vendor/per-request": "paid",
+
+    it("does not treat null pricing as free unless the id says :free", () => {
+      const adapted = adaptOrcaResponse({
+        models: [
+          {
+            ...base,
+            id: "google/lyria-like",
+            name: "Null priced",
+            providers: [{ ...provider, pricing: nullPricing }],
+          },
+          {
+            ...base,
+            id: "vendor/model:free",
+            name: "Free variant",
+            providers: [{ ...provider, pricing: nullPricing }],
+          },
+          {
+            ...base,
+            id: "vendor/per-request",
+            name: "Per request",
+            providers: [
+              {
+                ...provider,
+                pricing: { ...nullPricing, text_input: "0", text_output: "0", per_request: "0.01" },
+              },
+            ],
+          },
+        ],
+      });
+
+      const statuses = Object.fromEntries(
+        adapted.data.map((model) => [model.id, toDerivedModel(model).pricingStatus]),
+      );
+      expect(statuses).toEqual({
+        "google/lyria-like": "unverified",
+        "vendor/model:free": "free",
+        "vendor/per-request": "paid",
+      });
     });
   });
 });

@@ -36,6 +36,14 @@ function buildModel(overrides: Partial<OpenRouterModel>): OpenRouterModel {
 }
 
 describe("selectActiveModels", () => {
+  it("requires a positive whole provider context in strict mode", () => {
+    const models = ["", "unknown", 0, -1, "1.5", "8192", 1].map((context_length) =>
+      buildModel({ id: String(context_length), top_provider: { context_length } }),
+    );
+    expect(selectActiveModels(models, "strict", "free").map((m) => m.id)).toEqual(["8192", "1"]);
+    expect(selectActiveModels(models, "include_incomplete", "free")).toHaveLength(models.length);
+  });
+
   it("strict mode excludes incomplete provider metadata", () => {
     const models = [
       buildModel({

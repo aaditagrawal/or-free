@@ -4,6 +4,7 @@ import type {
   OpenRouterPricing,
   OpenRouterTopProvider,
 } from "../types/openrouter";
+import { conflictsWithZeroPricing } from "./pricing";
 
 // Routed through a same-origin proxy (Vite in dev, Cloudflare Worker in prod)
 // because the upstream at https://orca.orb.town/api/preview/v2/models does
@@ -82,28 +83,11 @@ type OrcaResponse = {
 
 // ---- Adapter ----
 
-function numberFromString(value: OrcaNumericString): number | null {
-  if (value == null) return null;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : null;
-}
-
 // OpenRouter encodes free variants as `:free` in the model id, even when
 // the upstream ORCA payload leaves text_input/text_output as null.
 function isFreeModelId(id: string): boolean {
   return id.endsWith(":free") || id.includes(":free:");
 }
-
-const ORCA_SURCHARGE_KEYS = [
-  "audio_cache_write",
-  "audio_input",
-  "image_input",
-  "image_output",
-  "per_request",
-  "reasoning_output",
-  "text_cache_read",
-  "text_cache_write",
-] as const satisfies ReadonlyArray<keyof OrcaPricing>;
 
 function hasPricingTiers(tiers: OrcaPricing["tiers"]): boolean {
   if (tiers == null) return false;
@@ -114,15 +98,12 @@ function hasPricingTiers(tiers: OrcaPricing["tiers"]): boolean {
 
 // A provider is free only when both token rates are explicitly zero and no
 // other charge (per-request, image, audio, reasoning, tiers) is reported.
-function isFreeProvider(provider: OrcaProvider): boolean {
-  const input = numberFromString(provider.pricing.text_input);
-  const output = numberFromString(provider.pricing.text_output);
-  if (input !== 0 || output !== 0) return false;
-  if (hasPricingTiers(provider.pricing.tiers)) return false;
-  return ORCA_SURCHARGE_KEYS.every((key) => {
-    const value = numberFromString(provider.pricing[key]);
-    return value == null || value === 0;
-  });
+function isFreeProvider({ pricing }: OrcaProvider): boolean {
+  return (
+    pricing.text_input != null &&
+    pricing.text_output != null &&
+    !conflictsWithZeroPricing(toOpenRouterPricing(pricing, false))
+  );
 }
 
 function pickRepresentativeProvider(
@@ -155,7 +136,6 @@ function toOpenRouterPricing(pricing: OrcaPricing, isFree: boolean): OpenRouterP
     internal_reasoning: pricing.reasoning_output ?? null,
     input_cache_read: pricing.text_cache_read ?? null,
     input_cache_write: pricing.text_cache_write ?? null,
-    // Carried through opaquely; any non-empty tier makes the model non-free.
     overrides: hasPricingTiers(pricing.tiers) ? pricing.tiers : undefined,
   };
 }
@@ -178,8 +158,6 @@ function orcaToOpenRouter(model: OrcaModel): OpenRouterModel | null {
   const provider = pickRepresentativeProvider(model.id, model.providers);
   if (!provider) return null;
 
-  const freeByConvention = isFreeModelId(model.id) || isFreeProvider(provider);
-
   const createdMs = Date.parse(model.created_at);
   const created = Number.isFinite(createdMs)
     ? Math.floor(createdMs / 1000)
@@ -193,7 +171,12 @@ function orcaToOpenRouter(model: OrcaModel): OpenRouterModel | null {
     name: model.name,
     created,
     description,
-    pricing: toOpenRouterPricing(provider.pricing, freeByConvention),
+    pricing: toOpenRouterPricing(provider.pricing, isFreeModelId(model.id)),
+    // The representative supplies display data, not a guarantee about other routes.
+    orcaReportsCharge: model.providers.some(
+      (other) =>
+        other !== provider && conflictsWithZeroPricing(toOpenRouterPricing(other.pricing, false)),
+    ),
     context_length: provider.context_length,
     architecture: {
       tokenizer:

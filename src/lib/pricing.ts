@@ -22,7 +22,7 @@ export const PRICING_LABELS: Array<{ key: keyof OpenRouterPricing; label: string
 const LABEL_BY_KEY = new Map<string, string>(PRICING_LABELS.map(({ key, label }) => [key, label]));
 
 // Keys that are not charges in their own right.
-const NON_CHARGE_KEYS = new Set<string>(["prompt", "completion", "discount", "overrides"]);
+const NON_CHARGE_KEYS = new Set<string>(["discount", "overrides"]);
 
 export type PricingAssessment = {
   status: PricingStatus;
@@ -43,9 +43,10 @@ function labelFor(key: string): string {
   return LABEL_BY_KEY.get(key) ?? key.replace(/_/g, " ");
 }
 
-// Matches "$0.08", "$ 2", "US$1.50", "0.04 USD". Amounts of zero are ignored so
+// Matches "$0.08", "$.08", "$ 2", "US$1.50", "0.04 USD". Amounts of zero are ignored so
 // a description saying "$0 per request" does not flag a genuinely free model.
-const MONEY_PATTERN = /(?:US)?\$\s?(\d+(?:[.,]\d+)?)|(\d+(?:\.\d+)?)\s?(?:USD|dollars?)\b/gi;
+const MONEY_PATTERN =
+  /(?:US)?\$\s?(\d+(?:[.,]\d+)?|\.\d+)|(\d+(?:\.\d+)?|\.\d+)\s?(?:USD|dollars?)\b/gi;
 
 export function findDescribedCharges(description: string | undefined | null): string[] {
   if (!description) return [];
@@ -62,19 +63,34 @@ export function findDescribedCharges(description: string | undefined | null): st
 function assessOverrides(overrides: OpenRouterPricing["overrides"]): "paid" | "unverified" | null {
   if (overrides == null) return null;
   if (!Array.isArray(overrides)) return "unverified";
-  if (overrides.length === 0) return null;
 
+  // A definite charge takes precedence over an unclear rate in any other tier.
+  let unclear = false;
   for (const tier of overrides) {
-    if (!(tier instanceof Object) || Array.isArray(tier)) return "unverified";
+    if (!(tier instanceof Object) || Array.isArray(tier)) {
+      unclear = true;
+      continue;
+    }
     for (const [key, value] of Object.entries(tier)) {
       // Threshold fields (min_prompt_tokens, …) describe when a tier applies.
       if (key.startsWith("min_") || key.startsWith("max_")) continue;
       const rate = parseRate(value);
-      if (Number.isNaN(rate) || rate < 0) return "unverified";
       if (rate > 0) return "paid";
+      if (rate !== 0) unclear = true;
     }
   }
-  return null;
+  return unclear ? "unverified" : null;
+}
+
+// An alternate provider can omit a rate without contradicting a reported zero.
+// An explicit variable, unreadable, or positive rate does contradict it.
+export function conflictsWithZeroPricing(pricing: OpenRouterPricing): boolean {
+  return (
+    assessOverrides(pricing.overrides) !== null ||
+    Object.entries(pricing).some(
+      ([key, value]) => !NON_CHARGE_KEYS.has(key) && value != null && parseRate(value) !== 0,
+    )
+  );
 }
 
 // Conservative pricing classification. A model is only "free" when every charge
@@ -85,7 +101,7 @@ export function assessPricing(model: OpenRouterModel): PricingAssessment {
   const pricing = model.pricing ?? {};
   const paid: string[] = [];
   const unverified: string[] = [];
-  if (model.orcaReportsCharge) unverified.push("ORCA reports a non-zero charge");
+  if (model.orcaReportsCharge) unverified.push("ORCA reports a non-zero or unclear rate");
 
   for (const key of ["prompt", "completion"] as const) {
     const raw = pricing[key];
@@ -100,7 +116,8 @@ export function assessPricing(model: OpenRouterModel): PricingAssessment {
   }
 
   for (const [key, raw] of Object.entries(pricing)) {
-    if (NON_CHARGE_KEYS.has(key) || raw == null) continue;
+    if (key === "prompt" || key === "completion" || NON_CHARGE_KEYS.has(key) || raw == null)
+      continue;
     const rate = parseRate(raw);
     if (Number.isNaN(rate) || rate < 0) {
       unverified.push(`${labelFor(key)} price is unclear`);
@@ -134,12 +151,8 @@ export function assessPricing(model: OpenRouterModel): PricingAssessment {
   }
 
   const cost = model.models_dev?.cost;
-  if (cost) {
-    const charged = Object.entries(cost).some(([, value]) => {
-      const rate = parseRate(value);
-      return Number.isFinite(rate) && rate > 0;
-    });
-    if (charged) unverified.push("models.dev lists a non-zero cost");
+  if (cost && Object.values(cost).some((value) => value != null && parseRate(value) !== 0)) {
+    unverified.push("models.dev lists a non-zero or unclear cost");
   }
 
   if (paid.length > 0) return { status: "paid", notes: [...paid, ...unverified] };
