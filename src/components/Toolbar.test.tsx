@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { createDefaultExplorerState } from "../lib/urlState";
-import type { ProviderMode } from "../types/explorer";
+import type { ExplorerState } from "../types/explorer";
 import { Toolbar } from "./Toolbar";
 
 const FACETS = {
@@ -13,10 +13,11 @@ const FACETS = {
   supportedParameters: [],
 };
 
-function renderToolbar(providerMode: ProviderMode, onProviderModeChange = vi.fn()) {
+function renderToolbar(state: ExplorerState) {
+  const onProviderModeChange = vi.fn();
   render(
     <Toolbar
-      state={createDefaultExplorerState(providerMode)}
+      state={state}
       facets={FACETS}
       onUpdate={vi.fn()}
       onToggleListFilter={vi.fn()}
@@ -29,9 +30,17 @@ function renderToolbar(providerMode: ProviderMode, onProviderModeChange = vi.fn(
 }
 
 describe("Toolbar", () => {
+  it("shows prompt price when a shared URL or the palette selects it", () => {
+    renderToolbar({ ...createDefaultExplorerState(), sortKey: "prompt_price" });
+    expect(screen.getByRole("combobox", { name: "Sort by" })).toHaveProperty(
+      "value",
+      "prompt_price",
+    );
+  });
+
   it("replaces the Strict/Incomplete selector with a context length checkbox", async () => {
     const user = userEvent.setup();
-    const onProviderModeChange = renderToolbar("include_incomplete");
+    const onProviderModeChange = renderToolbar(createDefaultExplorerState("include_incomplete"));
 
     expect(screen.queryByRole("combobox", { name: "Provider mode" })).toBeNull();
 
@@ -46,7 +55,7 @@ describe("Toolbar", () => {
 
   it("reflects strict mode as a checked box and unchecks back to include_incomplete", async () => {
     const user = userEvent.setup();
-    const onProviderModeChange = renderToolbar("strict");
+    const onProviderModeChange = renderToolbar(createDefaultExplorerState("strict"));
 
     const checkbox = screen.getByRole("checkbox", {
       name: "Require provider-reported context length",

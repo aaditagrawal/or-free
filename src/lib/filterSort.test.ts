@@ -102,6 +102,17 @@ describe("applyExplorerFilters", () => {
     expect(result.map((model) => model.id)).toEqual(["beta", "alpha"]);
   });
 
+  it("orders known prompt rates before variable and missing ones in both directions", () => {
+    const rows = ["2", null, "0", "-1", "0.01"].map((prompt) =>
+      toDerivedModel(buildModel({ id: String(prompt), pricing: { prompt, completion: "0" } })),
+    );
+    const state = baseState({ pricingFilter: "all", sortKey: "prompt_price" });
+    const ascending = applyExplorerFilters(rows, { ...state, sortDirection: "asc" });
+    const descending = applyExplorerFilters(rows, { ...state, sortDirection: "desc" });
+    expect(ascending.map((m) => m.id)).toEqual(["0", "0.01", "2", "null", "-1"]);
+    expect(descending.map((m) => m.id)).toEqual(["2", "0.01", "0", "null", "-1"]);
+  });
+
   it("searches over id, name and description", () => {
     const result = applyExplorerFilters(models, baseState({ q: "vision" }), "2026-02-09");
 

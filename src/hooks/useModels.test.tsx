@@ -7,6 +7,21 @@ import { useModels } from "./useModels";
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  window.localStorage.clear();
+});
+
+it("ignores ORCA snapshots saved before provider conflicts were retained", () => {
+  window.localStorage.setItem(
+    "or-free:models-cache:orca:v1",
+    JSON.stringify({ savedAt: Date.now(), payload: { data: [{ id: "old/model" }] } }),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+  const { result } = renderHook(() => useModels(), { wrapper: Wrapper });
+  expect(result.current.data).toBeUndefined();
+  client.clear();
 });
 
 it("keeps loading when the primary fails and fallback remains pending", async () => {
