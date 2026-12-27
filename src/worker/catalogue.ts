@@ -17,7 +17,8 @@ export async function projectCatalogue(source: NonNullable<ReturnType<typeof cat
   try {
     const upstream = await fetch(source, {
       headers: { Accept: "application/json" },
-      redirect: "error",
+      // This compatibility date supports manual redirects. Reject all 3xx below.
+      redirect: "manual",
       signal,
     });
     if (upstream.status !== 200) throw new Error("Unavailable feed");

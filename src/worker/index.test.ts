@@ -37,7 +37,7 @@ it("projects only OpenRouter models and isolates public cache entries", async ()
   );
   expect(upstream).toHaveBeenCalledWith("https://models.dev/api.json", {
     headers: { Accept: "application/json" },
-    redirect: "error",
+    redirect: "manual",
     signal: expect.anything(),
   });
   expect(response.headers.has("Set-Cookie")).toBe(false);
@@ -92,3 +92,24 @@ it.each(["orca", "models.dev"])("never caches errors or empty %s snapshots", asy
   );
   expect(cache.put).not.toHaveBeenCalled();
 });
+
+it.each(["orca", "models.dev"])(
+  "rejects %s redirects without following or caching them",
+  async (name) => {
+    const { upstream, cache } = setup(Response.redirect("https://example.invalid/private", 302));
+    const response = await worker.fetch(
+      new Request(origin + "/api/catalogue/" + name),
+      env,
+      context,
+    );
+    expect(upstream).toHaveBeenCalledTimes(1);
+    expect(upstream).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ redirect: "manual" }),
+    );
+    expect(response.status).toBe(502);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.has("Location")).toBe(false);
+    expect(cache.put).not.toHaveBeenCalled();
+  },
+);
