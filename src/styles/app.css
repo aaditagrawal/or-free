@@ -163,7 +163,7 @@
 .sparkbars-axis span:last-child { text-align: right; }
 
 /* horizontal ranked bars (providers) */
-.rankbars { display: grid; gap: 4px; }
+.rankbars { display: grid; gap: 4px; min-height: calc(5 * 0.66rem * 1.5 + 16px); }
 
 .rankbar {
   display: grid;

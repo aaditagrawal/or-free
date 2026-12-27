@@ -3,13 +3,13 @@ import type {
   OpenRouterModelsResponse,
   OpenRouterPricing,
   OpenRouterTopProvider,
-} from "../types/openrouter";
-import { conflictsWithZeroPricing } from "./pricing";
+} from "../types/openrouter.ts";
+import { conflictsWithZeroPricing } from "./pricing.ts";
 
 // Routed through a same-origin proxy (Vite in dev, Cloudflare Worker in prod)
 // because the upstream at https://orca.orb.town/api/preview/v2/models does
 // not emit CORS headers for browser clients.
-export const ORCA_MODELS_URL = "/api/models";
+export const ORCA_MODELS_URL = "/api/catalogue/orca";
 
 // ---- ORCA payload types ----
 
@@ -213,6 +213,7 @@ export async function fetchOrcaModels(signal?: AbortSignal): Promise<OpenRouterM
   const response = await fetch(ORCA_MODELS_URL, {
     method: "GET",
     signal,
+    credentials: "omit",
     headers: { Accept: "application/json" },
   });
 
@@ -220,11 +221,11 @@ export async function fetchOrcaModels(signal?: AbortSignal): Promise<OpenRouterM
     throw new Error(`ORCA request failed (${response.status})`);
   }
 
-  const payload: OrcaResponse = await response.json();
+  const payload: OpenRouterModelsResponse = JSON.parse(await response.text());
 
-  if (!payload || !Array.isArray(payload.models)) {
+  if (!payload || !Array.isArray(payload.data)) {
     throw new Error("ORCA payload missing model list");
   }
 
-  return adaptOrcaResponse(payload);
+  return payload;
 }

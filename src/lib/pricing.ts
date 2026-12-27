@@ -1,5 +1,5 @@
-import type { PricingStatus } from "../types/explorer";
-import type { OpenRouterModel, OpenRouterPricing } from "../types/openrouter";
+import type { PricingStatus } from "../types/explorer.ts";
+import type { OpenRouterModel, OpenRouterPricing } from "../types/openrouter.ts";
 
 export const PRICING_LABELS: Array<{ key: keyof OpenRouterPricing; label: string }> = [
   { key: "prompt", label: "Prompt" },

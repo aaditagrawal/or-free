@@ -1,16 +1,29 @@
-// Cloudflare Worker entry for production.
-// Proxies /api/models to the upstream ORCA endpoint (no CORS on upstream),
-// and otherwise serves the static asset bundle.
+import { catalogueSource, ORCA_URL, projectCatalogue } from "./catalogue";
 
-const ORCA_URL = "https://orca.orb.town/api/preview/v2/models";
+type Context = { waitUntil(task: Promise<void>): void };
+declare const caches: { default: Pick<Cache, "match" | "put"> };
 
 type Env = {
   ASSETS: { fetch: (request: Request) => Promise<Response> };
 };
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: Context): Promise<Response> {
     const url = new URL(request.url);
+    const source = catalogueSource(url.pathname);
+    if (source) {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+      }
+      const key = new Request(url.origin + url.pathname);
+      const cache = caches.default;
+      let result = await cache.match(key).catch(() => undefined);
+      if (!result) {
+        result = await projectCatalogue(source);
+        if (result.ok) ctx.waitUntil(cache.put(key, result.clone()).catch(() => {}));
+      }
+      return request.method === "HEAD" ? new Response(null, result) : result;
+    }
 
     if (url.pathname === "/api/models") {
       return proxyModels(request);

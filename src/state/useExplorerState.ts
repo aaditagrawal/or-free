@@ -1,3 +1,4 @@
+import { readStored, writeStored } from "../lib/storage";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { buildHash, parseHash } from "../hooks/useHashRouter";
 import type { ExplorerState, ProviderMode } from "../types/explorer";
@@ -17,7 +18,7 @@ type ListField =
   | "supportedParameters";
 
 function readStoredProviderMode(): ProviderMode | null {
-  const stored = window.localStorage.getItem(PROVIDER_MODE_STORAGE_KEY);
+  const stored = readStored(PROVIDER_MODE_STORAGE_KEY);
   return parseProviderMode(stored);
 }
 
@@ -55,7 +56,7 @@ export function useExplorerState(hashSearch: string) {
       window.history.replaceState(null, "", nextHash);
     }
 
-    window.localStorage.setItem(PROVIDER_MODE_STORAGE_KEY, state.providerMode);
+    writeStored(PROVIDER_MODE_STORAGE_KEY, state.providerMode);
   }, [state]);
 
   useEffect(() => {

@@ -158,7 +158,7 @@ function App() {
 
         {modelsQuery.isLoading ? (
           <section className="panel state-panel">
-            <h2>Loading models...</h2>
+            <h2 role="status">Loading models...</h2>
           </section>
         ) : null}
 

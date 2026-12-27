@@ -10,7 +10,7 @@ import { conflictsWithZeroPricing } from "./pricing";
 // OpenRouter supports CORS, so we can hit it directly from the browser —
 // no proxy needed. This is the fast primary source.
 export const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
-export const MODELS_DEV_URL = "https://models.dev/api.json";
+export const MODELS_DEV_URL = "/api/catalogue/models.dev";
 
 export async function fetchOpenRouterModels(
   signal?: AbortSignal,
@@ -38,6 +38,7 @@ export async function fetchModelsDev(signal?: AbortSignal): Promise<ModelsDevRes
   const response = await fetch(MODELS_DEV_URL, {
     method: "GET",
     signal,
+    credentials: "omit",
     headers: { Accept: "application/json" },
   });
 

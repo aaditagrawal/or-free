@@ -1,5 +1,6 @@
+import { readStored, writeStored } from "../lib/storage";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   fetchModelsDev,
   fetchOpenRouterModels,
@@ -10,13 +11,14 @@ import type { ModelsDevResponse, OpenRouterModelsResponse } from "../types/openr
 
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 const CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const MAX_CACHE_UNITS = 1_500_000;
 
 type Source = "or" | "orca" | "models-dev";
 type Cached<TPayload> = { payload: TPayload; savedAt: number };
 
 function cacheKey(source: Source) {
   // ORCA v1 stored only the representative provider's rates.
-  return `or-free:models-cache:${source}:${source === "orca" ? "v2" : "v1"}`;
+  return `or-free:models-cache:${source}:${source === "or" ? "v1" : "v2"}`;
 }
 
 // The cached JSON is only as trustworthy as whatever last wrote it, so each
@@ -38,14 +40,15 @@ function readCache<TPayload>(
 ): Cached<TPayload> | null {
   if (!globalThis.window) return null;
   try {
-    const raw = window.localStorage.getItem(cacheKey(source));
-    if (!raw) return null;
+    const raw = readStored(cacheKey(source));
+    if (!raw || raw.length > MAX_CACHE_UNITS) return null;
     const parsed: Cached<TPayload> | null = JSON.parse(raw);
     if (!parsed) return null;
     const payload = decodePayload(parsed.payload ?? null);
     if (!payload) return null;
     // Number.isFinite does not coerce, so a corrupted non-numeric savedAt fails here too.
-    if (!Number.isFinite(parsed.savedAt) || parsed.savedAt < 0) return null;
+    if (!Number.isFinite(parsed.savedAt) || parsed.savedAt < 0 || parsed.savedAt > Date.now())
+      return null;
     if (Date.now() - parsed.savedAt > CACHE_MAX_AGE_MS) return null;
     return { payload, savedAt: parsed.savedAt };
   } catch {
@@ -54,15 +57,13 @@ function readCache<TPayload>(
 }
 
 function writeCache<TPayload>(source: Source, payload: TPayload): void {
-  if (!globalThis.window) return;
-  try {
-    window.localStorage.setItem(
-      cacheKey(source),
-      JSON.stringify({ payload, savedAt: Date.now() } satisfies Cached<TPayload>),
-    );
-  } catch {
-    // quota or disabled storage — silently ignore
-  }
+  const raw = JSON.stringify({ payload, savedAt: Date.now() } satisfies Cached<TPayload>);
+  // Leave room for preferences and the other two feeds under a 5 MiB quota.
+  if (raw.length <= MAX_CACHE_UNITS) writeStored(cacheKey(source), raw);
+}
+
+function withDeadline(signal: AbortSignal) {
+  return AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
 }
 
 async function fetchAndCacheOpenRouter(signal?: AbortSignal) {
@@ -89,6 +90,15 @@ async function fetchAndCacheModelsDev(signal?: AbortSignal) {
 // capability metadata. Either OR or ORCA arriving is enough to render the UI;
 // the other sources merge in progressively when they land.
 export function useModels() {
+  useEffect(() => {
+    try {
+      // Retire oversized provider dumps and pre-conflict snapshots only.
+      window.localStorage.removeItem("or-free:models-cache:models-dev:v1");
+      window.localStorage.removeItem("or-free:models-cache:orca:v1");
+    } catch {
+      // Storage can be disabled.
+    }
+  }, []);
   const [initialCaches] = useState(() => ({
     or: readCache("or", decodeOpenRouterModelsResponse),
     orca: readCache("orca", decodeOpenRouterModelsResponse),
@@ -101,7 +111,7 @@ export function useModels() {
 
   const orQuery = useQuery({
     queryKey: ["models", "or"],
-    queryFn: ({ signal }) => fetchAndCacheOpenRouter(signal),
+    queryFn: ({ signal }) => fetchAndCacheOpenRouter(withDeadline(signal)),
     staleTime: REFRESH_INTERVAL_MS,
     refetchInterval: REFRESH_INTERVAL_MS,
     refetchOnWindowFocus: false,
@@ -111,7 +121,7 @@ export function useModels() {
 
   const orcaQuery = useQuery({
     queryKey: ["models", "orca"],
-    queryFn: ({ signal }) => fetchAndCacheOrca(signal),
+    queryFn: ({ signal }) => fetchAndCacheOrca(withDeadline(signal)),
     staleTime: REFRESH_INTERVAL_MS,
     refetchInterval: REFRESH_INTERVAL_MS,
     refetchOnWindowFocus: false,
@@ -121,7 +131,7 @@ export function useModels() {
 
   const modelsDevQuery = useQuery({
     queryKey: ["models", "models-dev"],
-    queryFn: ({ signal }) => fetchAndCacheModelsDev(signal),
+    queryFn: ({ signal }) => fetchAndCacheModelsDev(withDeadline(signal)),
     staleTime: REFRESH_INTERVAL_MS,
     refetchInterval: REFRESH_INTERVAL_MS,
     refetchOnWindowFocus: false,
@@ -129,9 +139,33 @@ export function useModels() {
     initialDataUpdatedAt: modelsDevInitial?.savedAt,
   });
 
+  // A late ORCA feed can insert several newer rows above the first visible
+  // result. Give it one short window after the first result on an untouched cold
+  // view. Any input, failure or cache hit releases available results now.
+  const [showPartial, setShowPartial] = useState(Boolean(orInitial || orcaInitial));
+  const coldStart =
+    !showPartial &&
+    !orQuery.isError &&
+    !orcaQuery.isError &&
+    ((orQuery.isSuccess && orcaQuery.isPending) || (orcaQuery.isSuccess && orQuery.isPending)) &&
+    !orQuery.failureCount &&
+    !orcaQuery.failureCount;
+  useEffect(() => {
+    if (showPartial || (!orQuery.isPending && !orcaQuery.isPending)) return;
+    const release = () => setShowPartial(true);
+    const timer = coldStart ? window.setTimeout(release, 180) : undefined;
+    const events = ["pointerdown", "keydown", "input"];
+    for (const event of events) window.addEventListener(event, release, true);
+    return () => {
+      window.clearTimeout(timer);
+      for (const event of events) window.removeEventListener(event, release, true);
+    };
+  }, [coldStart, showPartial, orQuery.isPending, orcaQuery.isPending]);
+
   const merged = useMemo(
-    () => mergeModelSources(orQuery.data, orcaQuery.data, modelsDevQuery.data),
-    [orQuery.data, orcaQuery.data, modelsDevQuery.data],
+    () =>
+      coldStart ? undefined : mergeModelSources(orQuery.data, orcaQuery.data, modelsDevQuery.data),
+    [coldStart, orQuery.data, orcaQuery.data, modelsDevQuery.data],
   );
 
   // A failed source does not finish loading while the fallback is still pending.

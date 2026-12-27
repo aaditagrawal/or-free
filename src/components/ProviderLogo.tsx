@@ -28,6 +28,7 @@ export function ProviderLogo({ providerId, providerLogoUrl, small = false }: Pro
   const logoQuery = useQuery({
     queryKey: ["provider-logo", providerLogoUrl],
     queryFn: () => fetchProviderLogo(providerLogoUrl ?? ""),
+    select: sanitizeProviderLogoSvg,
     enabled: Boolean(providerLogoUrl && providerId),
     staleTime: 24 * 60 * 60 * 1000,
     gcTime: 24 * 60 * 60 * 1000,
@@ -38,7 +39,7 @@ export function ProviderLogo({ providerId, providerLogoUrl, small = false }: Pro
     return null;
   }
 
-  const sanitizedSvg = logoQuery.data ? sanitizeProviderLogoSvg(logoQuery.data) : null;
+  const sanitizedSvg = logoQuery.data;
 
   return (
     <span

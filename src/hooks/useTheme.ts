@@ -1,3 +1,4 @@
+import { readStored, writeStored } from "../lib/storage";
 import { useState, useEffect, useCallback } from "react";
 
 type Theme = "dark" | "light";
@@ -5,7 +6,7 @@ type Theme = "dark" | "light";
 const STORAGE_KEY = "theme";
 
 function getInitialTheme(): Theme {
-  const stored = localStorage.getItem(STORAGE_KEY);
+  const stored = readStored(STORAGE_KEY);
   if (stored === "light" || stored === "dark") return stored;
   return "dark";
 }
@@ -24,7 +25,7 @@ export function useTheme() {
   const toggleTheme = useCallback(() => {
     setThemeState((prev) => {
       const next = prev === "dark" ? "light" : "dark";
-      localStorage.setItem(STORAGE_KEY, next);
+      writeStored(STORAGE_KEY, next);
       return next;
     });
   }, []);
