@@ -113,3 +113,32 @@ it.each(["orca", "models.dev"])(
     expect(cache.put).not.toHaveBeenCalled();
   },
 );
+
+it.each(["orca", "models.dev"])(
+  "caps the browser TTL on %s edge hits and rejects expired hits",
+  async (name) => {
+    const { cache, upstream } = setup(new Response(null, { status: 503 }));
+    const url = origin + "/api/catalogue/" + name;
+    const hit = (age: string) =>
+      Response.json(
+        { sample: true },
+        {
+          headers: { "Cache-Control": "public, max-age=14400", Age: age, "CF-Cache-Status": "HIT" },
+        },
+      );
+    for (const method of ["GET", "HEAD"]) {
+      cache.match.mockResolvedValueOnce(hit("8"));
+      const response = await worker.fetch(new Request(url, { method }), env, context);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Cache-Control")).toBe("public, max-age=60");
+      expect(response.headers.get("Age")).toBe("8");
+      expect(await response.text()).toBe(method === "GET" ? '{"sample":true}' : "");
+    }
+    expect(upstream).not.toHaveBeenCalled();
+    cache.match.mockResolvedValueOnce(hit("60"));
+    const expired = await worker.fetch(new Request(url), env, context);
+    expect(upstream).toHaveBeenCalledTimes(1);
+    expect(expired.status).toBe(502);
+    expect(expired.headers.get("Cache-Control")).toBe("no-store");
+  },
+);

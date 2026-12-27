@@ -1,4 +1,10 @@
-import { catalogueSource, ORCA_URL, projectCatalogue } from "./catalogue";
+import {
+  CATALOGUE_CACHE_CONTROL,
+  CATALOGUE_TTL,
+  catalogueSource,
+  ORCA_URL,
+  projectCatalogue,
+} from "./catalogue";
 
 type Context = { waitUntil(task: Promise<void>): void };
 declare const caches: { default: Pick<Cache, "match" | "put"> };
@@ -18,11 +24,15 @@ export default {
       const key = new Request(url.origin + url.pathname);
       const cache = caches.default;
       let result = await cache.match(key).catch(() => undefined);
-      if (!result) {
+      if (!result || Number(result.headers.get("Age")) >= CATALOGUE_TTL) {
         result = await projectCatalogue(source);
         if (result.ok) ctx.waitUntil(cache.put(key, result.clone()).catch(() => {}));
       }
-      return request.method === "HEAD" ? new Response(null, result) : result;
+      // Cloudflare can rewrite Cache-Control on cache hits to the zone browser TTL.
+      // Restore our shorter policy while retaining Age and no-store on failures.
+      const response = new Response(request.method === "HEAD" ? null : result.body, result);
+      if (response.ok) response.headers.set("Cache-Control", CATALOGUE_CACHE_CONTROL);
+      return response;
     }
 
     if (url.pathname === "/api/models") {

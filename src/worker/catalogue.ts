@@ -1,6 +1,8 @@
 import { adaptOrcaResponse } from "../lib/orca.ts";
 import type { ModelsDevResponse } from "../types/openrouter.ts";
 
+export const CATALOGUE_TTL = 60;
+export const CATALOGUE_CACHE_CONTROL = `public, max-age=${CATALOGUE_TTL}`;
 export const ORCA_URL = "https://orca.orb.town/api/preview/v2/models";
 const MODELS_DEV_URL = "https://models.dev/api.json";
 
@@ -22,7 +24,10 @@ export async function projectCatalogue(source: NonNullable<ReturnType<typeof cat
       signal,
     });
     if (upstream.status !== 200) throw new Error("Unavailable feed");
-    const headers = { "Cache-Control": "public, max-age=60", "X-Content-Type-Options": "nosniff" };
+    const headers = {
+      "Cache-Control": CATALOGUE_CACHE_CONTROL,
+      "X-Content-Type-Options": "nosniff",
+    };
     if (source === MODELS_DEV_URL) {
       const payload: ModelsDevResponse = JSON.parse(await upstream.text());
       const models = payload?.openrouter?.models;

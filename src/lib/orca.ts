@@ -214,6 +214,8 @@ export async function fetchOrcaModels(signal?: AbortSignal): Promise<OpenRouterM
     method: "GET",
     signal,
     credentials: "omit",
+    // Revalidate even entries stored with a previous, longer browser TTL.
+    cache: "no-cache",
     headers: { Accept: "application/json" },
   });
 
